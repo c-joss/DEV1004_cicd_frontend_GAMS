@@ -1,0 +1,123 @@
+name: Frontend CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 18 * * 0'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  checks: write
+
+env:
+  NODE_ENV: test
+  LOG_DIR: test-logs
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+  test:
+    name: Test
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        shell: bash
+        run: |
+          mkdir -p "$LOG_DIR"
+          {
+            echo "GAMS frontend test log"
+            echo "Commit:  $GITHUB_SHA"
+            echo "Branch:  ${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+            echo "Trigger: $GITHUB_EVENT_NAME"
+            echo "Run:     $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "Date:    $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+            echo "----------------------------------------"
+          } > "$LOG_DIR/frontend-test-output.log"
+          npm test -- --run --reporter=default --reporter=junit --outputFile.junit="$LOG_DIR/frontend-junit.xml" 2>&1 | tee -a "$LOG_DIR/frontend-test-output.log"
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: frontend-test-logs
+          path: ${{ env.LOG_DIR }}/
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Publish test report
+        if: always()
+        uses: dorny/test-reporter@v3
+        with:
+          name: Frontend test results
+          path: ${{ env.LOG_DIR }}/frontend-junit.xml
+          reporter: jest-junit
+
+  build:
+    name: Build
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build for production
+        env:
+          NODE_ENV: production
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+        run: npm run build
+
+      - name: Upload production build
+        uses: actions/upload-artifact@v6
+        with:
+          name: frontend-dist
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
