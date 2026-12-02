@@ -1,0 +1,59 @@
+name: Frontend Deploy
+
+on:
+  workflow_run:
+    workflows: ['Frontend CI']
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  deploy:
+    name: Deploy to Netlify
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.FRONTEND_URL }}
+    steps:
+      - name: Download production build from CI
+        uses: actions/download-artifact@v7
+        with:
+          name: frontend-dist
+          path: dist
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Get Node version file
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          sparse-checkout: .nvmrc
+          sparse-checkout-cone-mode: false
+          path: repo
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: repo/.nvmrc
+
+      - name: Deploy build to Netlify
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ vars.NETLIFY_SITE_ID }}
+          COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          npx --yes netlify-cli deploy --prod --no-build --dir=dist \
+            --message "Commit ${COMMIT_SHA::7} via GitHub Actions run ${{ github.run_id }}"
+          {
+            echo "### Frontend deployed to Netlify"
+            echo "- Commit: \`${COMMIT_SHA::7}\`"
+            echo "- URL: ${{ vars.FRONTEND_URL }}"
+          } >> "$GITHUB_STEP_SUMMARY"
